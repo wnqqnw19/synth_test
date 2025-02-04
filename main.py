@@ -1,5 +1,6 @@
 import numpy as np
 import matplotlib.pyplot as plt
+import mplcursors
 from synth.miner.price_simulation import simulate_crypto_price_paths, get_asset_price
 
 def plot_price_analysis(results, current_price, time_increment, time_length):
@@ -13,30 +14,63 @@ def plot_price_analysis(results, current_price, time_increment, time_length):
     # Create subplots
     fig = plt.figure(figsize=(15, 12))
     
-    # Plot 1: Price Paths with Confidence Intervals
+    # Plot 1: Price Paths with Interactive Features
     ax1 = plt.subplot(2, 1, 1)
     price_paths = results['price_paths']
-    ci = results['confidence_intervals']
     
-    # Plot sample of paths
-    for path in price_paths[::5]:  # Plot every 5th path to reduce clutter
-        ax1.plot(time_hours, path, 'lightgray', alpha=0.3)
+    # Store lines for cursor interaction
+    lines = []
     
-    # Plot confidence intervals and mean
-    ax1.plot(time_hours, ci['mean'], 'b-', label='Mean Path', linewidth=2)
-    ax1.plot(time_hours, ci['upper'], 'r--', label='95% Confidence Interval')
-    ax1.plot(time_hours, ci['lower'], 'r--')
+    # Plot all paths with different colors
+    for i, path in enumerate(price_paths):
+        line, = ax1.plot(time_hours, path, alpha=0.5, linewidth=1, label=f'Sim {i+1}')
+        lines.append(line)
+    
+    # Plot current price as red dot
+    ax1.scatter(0, current_price, color='red', s=80, zorder=3)
+    
+    # Add current price text box
+    price_text = plt.figtext(
+        0.228, 0.98,
+        f"Current BTC Price: ${current_price:.2f}",
+        fontsize=10, color="white",
+        bbox=dict(facecolor="red", edgecolor="black", boxstyle="round,pad=0.3"),
+        ha="center", va="top"
+    )
+    
     ax1.grid(True)
-    ax1.set_title('Price Paths with Confidence Intervals')
+    ax1.set_title('Simulated BTC Price Paths for 24 Hours')
     ax1.set_xlabel('Time (hours)')
     ax1.set_ylabel('Price')
-    ax1.legend()
+    
+    # Add interactive tooltips
+    cursor = mplcursors.cursor(lines, hover=True)
+    
+    @cursor.connect("add")
+    def on_hover(sel):
+        line = sel.artist
+        line.set_linewidth(2)
+        line.set_alpha(1.0)
+        
+        time_val = sel.target[0]
+        price_val = sel.target[1]
+        sel.annotation.set_text(f"Time: {time_val:.2f} hrs\nPrice: ${price_val:.2f}")
+        sel.annotation.get_bbox_patch().set(fc="gray", alpha=0.8)
+        sel.annotation.set_color("white")
+        plt.draw()
+    
+    @cursor.connect("remove")
+    def on_leave(sel):
+        line = sel.artist
+        line.set_linewidth(1)
+        line.set_alpha(0.5)
+        plt.draw()
     
     # Plot 2: Moving Averages
     ax2 = plt.subplot(2, 2, 3)
     ma = results['moving_averages']
-    ma_time_short = time_hours[11:]  # Adjust for MA window
-    ma_time_long = time_hours[35:]   # Adjust for MA window
+    ma_time_short = time_hours[11:]
+    ma_time_long = time_hours[35:]
     
     ax2.plot(ma_time_short, ma['short_term'], 'g-', label='1h MA')
     ax2.plot(ma_time_long, ma['long_term'], 'r-', label='3h MA')

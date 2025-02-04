@@ -1,7 +1,17 @@
 import numpy as np
 import matplotlib.pyplot as plt
 import mplcursors
+from datetime import datetime, timedelta
 from synth.miner.price_simulation import simulate_crypto_price_paths, get_asset_price
+
+def format_time(hours):
+    """Convert hours to formatted date/time string"""
+    base_time = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    time = base_time + timedelta(hours=hours)
+    # Windows-compatible format
+    month = str(time.month)  # Remove leading zero
+    day = str(time.day)      # Remove leading zero
+    return f"{month}/{day}/{time.strftime('%H:%M %p')}"
 
 def plot_price_analysis(results, current_price, time_increment, time_length):
     """
@@ -14,20 +24,30 @@ def plot_price_analysis(results, current_price, time_increment, time_length):
     # Create subplots
     fig = plt.figure(figsize=(15, 12))
     
-    # Plot 1: Price Paths with Interactive Features
+    # Plot 1: Price Paths with Interactive Features and Confidence Intervals
     ax1 = plt.subplot(2, 1, 1)
     price_paths = results['price_paths']
+    ci = results['confidence_intervals']
     
     # Store lines for cursor interaction
     lines = []
     
-    # Plot all paths with different colors
+    # Plot all paths with different colors but without labels
     for i, path in enumerate(price_paths):
-        line, = ax1.plot(time_hours, path, alpha=0.5, linewidth=1, label=f'Sim {i+1}')
+        line, = ax1.plot(time_hours, path, alpha=0.3, linewidth=1, label='_nolegend_')
+        # Store simulation number and final price directly as line properties
+        line.set_gid(f"{i+1}")  # Store simulation number using gid
+        line.set_label('_nolegend_')  # Ensure line doesn't show in legend
+        line._final_price = path[-1]  # Store final price as private attribute
         lines.append(line)
     
+    # Plot mean path and confidence intervals
+    mean_line = ax1.plot(time_hours, ci['mean'], 'b-', label='Mean Path', linewidth=2, zorder=2)[0]
+    ci_line1 = ax1.plot(time_hours, ci['upper'], 'r--', label='95% Confidence Interval', linewidth=2, zorder=2)[0]
+    ci_line2 = ax1.plot(time_hours, ci['lower'], 'r--', linewidth=2, zorder=2)[0]
+    
     # Plot current price as red dot
-    ax1.scatter(0, current_price, color='red', s=80, zorder=3)
+    start_price = ax1.scatter(0, current_price, color='red', s=80, zorder=3, label='Start Price')
     
     # Add current price text box
     price_text = plt.figtext(
@@ -39,9 +59,22 @@ def plot_price_analysis(results, current_price, time_increment, time_length):
     )
     
     ax1.grid(True)
-    ax1.set_title('Simulated BTC Price Paths for 24 Hours')
+    ax1.set_title('Simulated BTC Price Paths with Confidence Intervals')
     ax1.set_xlabel('Time (hours)')
     ax1.set_ylabel('Price')
+    
+    # Create custom legend with only the items we want to show
+    legend_elements = [
+        mean_line,
+        ci_line1,
+        start_price
+    ]
+    legend_labels = [
+        'Mean Path',
+        '95% Confidence Interval',
+        'Start Price'
+    ]
+    ax1.legend(legend_elements, legend_labels, loc='upper right')
     
     # Add interactive tooltips
     cursor = mplcursors.cursor(lines, hover=True)
@@ -54,7 +87,18 @@ def plot_price_analysis(results, current_price, time_increment, time_length):
         
         time_val = sel.target[0]
         price_val = sel.target[1]
-        sel.annotation.set_text(f"Time: {time_val:.2f} hrs\nPrice: ${price_val:.2f}")
+        formatted_time = format_time(time_val)
+        
+        # Get simulation number and final price
+        sim_num = line.get_gid()
+        final_price = line._final_price
+        
+        sel.annotation.set_text(
+            f"Time: {formatted_time}\n"
+            f"Price: ${price_val:,.2f}\n"
+            f"Final Price: ${final_price:,.2f}\n"
+            f"Simulation: #{sim_num}"
+        )
         sel.annotation.get_bbox_patch().set(fc="gray", alpha=0.8)
         sel.annotation.set_color("white")
         plt.draw()
@@ -63,7 +107,7 @@ def plot_price_analysis(results, current_price, time_increment, time_length):
     def on_leave(sel):
         line = sel.artist
         line.set_linewidth(1)
-        line.set_alpha(0.5)
+        line.set_alpha(0.3)
         plt.draw()
     
     # Plot 2: Moving Averages

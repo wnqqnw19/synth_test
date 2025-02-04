@@ -34,6 +34,8 @@ def generate_simulations(
     if current_price is None:
         raise ValueError(f"Failed to fetch current price for asset: {asset}")
 
+    print(f"Current {asset} price: {current_price}")
+
     # Standard deviation of the simulated price path
     sigma = 0.01
 

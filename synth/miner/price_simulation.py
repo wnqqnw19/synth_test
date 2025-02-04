@@ -43,6 +43,7 @@ def simulate_single_price_path(
     one_hour = 3600
     dt = time_increment / one_hour
     num_steps = int(time_length / time_increment)
+    print(f"Num_Step:", num_steps)
     std_dev = sigma * np.sqrt(dt)
     price_change_pcts = np.random.normal(0, std_dev, size=num_steps)
     cumulative_returns = np.cumprod(1 + price_change_pcts)

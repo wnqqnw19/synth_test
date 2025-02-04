@@ -18,14 +18,15 @@ try:
     # Simulation parameters
     time_increment = 300        # 5 minutes in seconds
     time_length = 24 * 3600     # 24 hours in seconds
-    sigma = 0.5                 # Annual volatility
+    # sigma = 0.01                # Annual volatility
 
+    sigma = 0.0079
     # Create time array for x-axis (in hours)
     num_points = int(time_length / time_increment) + 1
     time_hours = np.linspace(0, time_length / 3600, num_points)
 
     # Simulate multiple price paths
-    num_simulations = 1
+    num_simulations = 100
     plt.figure(figsize=(12, 6))
 
     lines = []  # Store line objects for adding cursor tooltips

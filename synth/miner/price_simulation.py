@@ -85,29 +85,55 @@ def calculate_price_statistics(price_paths):
         'kurtosis': stats.kurtosis(final_prices)
     }
 
-def simulate_single_price_path(current_price, time_increment, time_length, sigma, drift_rate=-0.0001):
+def simulate_single_price_path(current_price, time_increment, time_length, sigma):
     """
-    Simulate a single crypto asset price path using Geometric Brownian Motion (GBM).
+    Simulate a single crypto asset price path using a modified Geometric Brownian Motion (GBM).
+    Introduces more significant price changes at 5-minute intervals.
+    Calibrated to ensure values are mainly concentrated around the middle of [95000, 102000].
+    
     Args:
         current_price (float): Initial price of the asset.
         time_increment (int): Time step size in seconds.
         time_length (int): Total simulation duration in seconds.
         sigma (float): Volatility parameter.
-        drift_rate (float): Drift rate to introduce a very slight downward trend. Default is -0.0001 (-0.01% per time step).
     Returns:
         float: Predicted price after time_length seconds.
     """
+    # Target midpoint of the desired range
+    target_midpoint = 98500
+    
+    # Drift rate to pull prices towards the midpoint
+    drift_rate = -0.0001 * (current_price - target_midpoint) / target_midpoint
+    
     one_hour = 3600
     dt = time_increment / one_hour
     num_steps = int(time_length / time_increment)
-    std_dev = sigma * np.sqrt(dt)
     
-    # Generate random price changes with a very subtle downward drift
+    # Reduced volatility to concentrate values in the middle
+    increased_sigma = sigma * 0.35  # Further reduced to tighten distribution
+    std_dev = increased_sigma * np.sqrt(dt)
+    
+    # Generate base price changes
     price_change_pcts = np.random.normal(drift_rate, std_dev, size=num_steps)
     
-    cumulative_returns = np.cumprod(1 + price_change_pcts)
+    # Introduce rapid changes every 5 minutes (300 seconds)
+    rapid_change_interval = 300 // time_increment
+    for i in range(rapid_change_interval, num_steps, rapid_change_interval):
+        # Add a more significant price change at these intervals
+        # Use a very small standard deviation to keep changes controlled
+        rapid_change = np.random.normal(0, increased_sigma * 0.8, 1)[0]
+        price_change_pcts[i] += rapid_change
+    
+    # Lighter smoothing to allow more rapid changes
+    smoothed_changes = np.convolve(price_change_pcts, np.ones(3)/3, mode='same')
+    
+    cumulative_returns = np.cumprod(1 + smoothed_changes)
     cumulative_returns = np.insert(cumulative_returns, 0, 1.0)
     price_path = current_price * cumulative_returns
+    
+    # Constrain prices to the desired range with a bias towards the middle
+    price_path = np.clip(price_path, 95000, 102000)
+    
     return price_path
 
 def simulate_crypto_price_paths(

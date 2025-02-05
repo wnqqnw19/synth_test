@@ -58,6 +58,8 @@ def plot_price_analysis(results, current_price, time_increment, time_length):
         ha="center", va="top"
     )
     
+    # ax1 = plt.subplot(2, 1, 1)
+    # ax1.set_facecolor('black') 
     ax1.grid(True)
     ax1.set_title('Simulated BTC Price Paths with Confidence Intervals')
     ax1.set_xlabel('Time (hours)')

@@ -4,6 +4,143 @@ from properscoring import crps_ensemble
 from scipy import stats
 import pandas as pd
 from datetime import datetime, timedelta
+import os
+import json
+
+class HistoricalPriceTracker:
+    """
+    A class to manage and track historical cryptocurrency prices locally.
+    
+    Stores prices in a JSON file with timestamp and allows prediction 
+    based on accumulated historical data.
+    """
+    
+    def __init__(self, symbol='BTC', data_file='historical_prices.json'):
+        """
+        Initialize the price tracker.
+        
+        Args:
+            symbol (str): Cryptocurrency symbol
+            data_file (str): Path to store historical price data
+        """
+        self.symbol = symbol
+        self.data_file = os.path.join(os.path.dirname(__file__), data_file)
+        self.prices = self._load_prices()
+        
+        # Initial price to use if no historical data
+        self.initial_price = 98500
+    
+    def _load_prices(self):
+        """
+        Load historical prices from JSON file.
+        
+        Returns:
+            list: List of historical price records
+        """
+        try:
+            if os.path.exists(self.data_file):
+                with open(self.data_file, 'r') as f:
+                    prices = json.load(f)
+                    # Validate loaded prices
+                    return [p for p in prices if isinstance(p, dict) and 'price' in p]
+            return []
+        except Exception as e:
+            print(f"Error loading historical prices: {e}")
+            return []
+    
+    def add_price(self, price):
+        """
+        Add a new price to historical data.
+        
+        Args:
+            price (float): Current price to add
+        """
+        try:
+            # Ensure price is a valid float
+            price = float(price)
+            
+            # Create a price record with current timestamp
+            record = {
+                'timestamp': datetime.now().isoformat(),
+                'price': price
+            }
+            
+            # Add to prices list
+            self.prices.append(record)
+            
+            # Optional: Limit historical data to last 30 days
+            cutoff = datetime.now() - timedelta(days=30)
+            self.prices = [
+                p for p in self.prices 
+                if datetime.fromisoformat(p['timestamp']) > cutoff
+            ]
+            
+            # Save to file
+            try:
+                with open(self.data_file, 'w') as f:
+                    json.dump(self.prices, f, indent=2)
+            except Exception as e:
+                print(f"Error saving historical prices: {e}")
+        
+        except (ValueError, TypeError) as e:
+            print(f"Invalid price provided: {e}")
+    
+    def predict_24h_price(self, current_price=None):
+        """
+        Predict price for the next 24 hours based on historical data.
+        
+        Args:
+            current_price (float, optional): Current price to use in prediction
+        
+        Returns:
+            float: Predicted price for the next 24 hours
+        """
+        # If no prices are available, use the initial or current price
+        if not self.prices:
+            print("No historical price data available.")
+            print(f"Using initial default price: ${self.initial_price:,.2f}")
+            return self.initial_price
+        
+        # Convert prices to a list for easier manipulation
+        price_list = [p['price'] for p in self.prices]
+        
+        # Calculate basic statistics
+        current_price = price_list[-1]
+        
+        # Simple prediction using recent price changes
+        if len(price_list) > 1:
+            try:
+                # Calculate percentage changes
+                changes = [
+                    (price_list[i] - price_list[i-1]) / price_list[i-1] 
+                    for i in range(1, len(price_list))
+                ]
+                
+                # Calculate mean change
+                mean_change = sum(changes) / len(changes) if changes else 0
+                
+                # Predict next 24h price
+                predicted_price = current_price * (1 + mean_change)
+                
+                # Print prediction details
+                print("\n--- 24-Hour Price Prediction ---")
+                print(f"Current Price: ${current_price:,.2f}")
+                print(f"Predicted Price: ${predicted_price:,.2f}")
+                print(f"Mean Price Change: {mean_change:.4f}")
+                print(f"Historical Data Points: {len(price_list)}")
+                
+                return predicted_price
+            
+            except Exception as e:
+                print(f"Error in price prediction: {e}")
+                return current_price
+        
+        # If insufficient data, return current price
+        print(f"Insufficient historical data. Using current price: ${current_price:,.2f}")
+        return current_price
+
+# Create a global instance of the price tracker
+price_tracker = HistoricalPriceTracker()
 
 def get_asset_price(asset="BTC"):
     """
@@ -88,8 +225,7 @@ def calculate_price_statistics(price_paths):
 def simulate_single_price_path(current_price, time_increment, time_length, sigma):
     """
     Simulate a single crypto asset price path using a modified Geometric Brownian Motion (GBM).
-    Introduces more significant price changes at 5-minute intervals.
-    Calibrated to ensure values are mainly concentrated around the middle of [95000, 102000].
+    Designed to create more horizontal price paths with a centered distribution.
     
     Args:
         current_price (float): Initial price of the asset.
@@ -99,40 +235,53 @@ def simulate_single_price_path(current_price, time_increment, time_length, sigma
     Returns:
         float: Predicted price after time_length seconds.
     """
-    # Target midpoint of the desired range
-    target_midpoint = 98500
+    # Target midpoint with some randomness around current price
+    # Use numpy's random to generate a multiplier between 0.95 and 1.05
+    target_midpoint = current_price * (1 + np.random.uniform(-0.047, 0.047))
+
+    print(f"Target midpoint: ${target_midpoint:,.2f}")
     
-    # Drift rate to pull prices towards the midpoint
-    drift_rate = -0.0001 * (current_price - target_midpoint) / target_midpoint
+    # Strong mean reversion drift rate
+    drift_rate = -0.0009 * (current_price - target_midpoint) / target_midpoint
     
     one_hour = 3600
     dt = time_increment / one_hour
     num_steps = int(time_length / time_increment)
     
-    # Reduced volatility to concentrate values in the middle
-    increased_sigma = sigma * 0.35  # Further reduced to tighten distribution
-    std_dev = increased_sigma * np.sqrt(dt)
+    # Significantly reduced volatility to create more horizontal paths
+    reduced_sigma = sigma * 0.25
+    std_dev = reduced_sigma * np.sqrt(dt)
     
-    # Generate base price changes
+    # Generate base price changes with strong mean reversion
     price_change_pcts = np.random.normal(drift_rate, std_dev, size=num_steps)
     
-    # Introduce rapid changes every 5 minutes (300 seconds)
-    rapid_change_interval = 300 // time_increment
-    for i in range(rapid_change_interval, num_steps, rapid_change_interval):
-        # Add a more significant price change at these intervals
-        # Use a very small standard deviation to keep changes controlled
-        rapid_change = np.random.normal(0, increased_sigma * 0.8, 1)[0]
-        price_change_pcts[i] += rapid_change
+    # Introduce very controlled rapid changes
+    intervals = [
+        (300 // time_increment, 0.4),    # 5 minutes, 40% chance
+        (1800 // time_increment, 0.2),   # 30 minutes, 20% chance
+        (10800 // time_increment, 0.1)   # 3 hours, 10% chance
+    ]
     
-    # Lighter smoothing to allow more rapid changes
+    # Introduce probabilistic rapid changes at different intervals
+    for interval, probability in intervals:
+        for i in range(interval, num_steps, interval):
+            # Probabilistic rapid change with reduced magnitude
+            if np.random.random() < probability:
+                magnitude_multiplier = 0.5  # Significantly reduced magnitude
+                rapid_change = np.random.normal(0, reduced_sigma * magnitude_multiplier, 1)[0]
+                price_change_pcts[i] += rapid_change
+    
+    # Very light smoothing
     smoothed_changes = np.convolve(price_change_pcts, np.ones(3)/3, mode='same')
     
     cumulative_returns = np.cumprod(1 + smoothed_changes)
     cumulative_returns = np.insert(cumulative_returns, 0, 1.0)
     price_path = current_price * cumulative_returns
     
-    # Constrain prices to the desired range with a bias towards the middle
-    price_path = np.clip(price_path, 95000, 102000)
+    # Soft constraints with bias towards midpoint
+    price_path = np.clip(price_path, 
+                         96000 + 0.2 * (target_midpoint - 96000), 
+                         102000 - 0.2 * (102000 - target_midpoint))
     
     return price_path
 
@@ -145,16 +294,35 @@ def simulate_crypto_price_paths(
         tuple: (price_paths, statistics, confidence_intervals, moving_averages)
     """
     price_paths = []
-    for _ in range(num_simulations):
+    final_prices = []
+    # Target midpoint with very strong mean reversion
+    # target_midpoint = price_tracker.predict_24h_price(current_price)
+    
+    for sim_num in range(num_simulations):
         price_path = simulate_single_price_path(
             current_price, time_increment, time_length, sigma
         )
         price_paths.append(price_path)
+        final_prices.append(price_path[-1])
+        
+        # Log final price for each simulation
+        print(f"Simulation {sim_num + 1} - Final Price: ${price_path[-1]:,.2f}")
     
     price_paths = np.array(price_paths)
+    final_prices = np.array(final_prices)
     
     # Calculate statistics and analysis
     stats_dict = calculate_price_statistics(price_paths)
+    
+    # Add final price statistics to the existing stats dictionary
+    stats_dict['final_prices'] = {
+        'mean': np.mean(final_prices),
+        'median': np.median(final_prices),
+        'std': np.std(final_prices),
+        'min': np.min(final_prices),
+        'max': np.max(final_prices)
+    }
+    
     mean_path, lower_ci, upper_ci = calculate_confidence_intervals(price_paths)
     
     # Calculate moving averages for the mean path
@@ -342,27 +510,66 @@ def get_historical_data(symbol='BTC', days=30):
     
     Args:
         symbol (str): Cryptocurrency symbol (default: 'BTC')
-        days (int): Number of days of historical data
+        days (int): Number of days of historical data (2-90 days)
     
     Returns:
         pd.DataFrame: Historical price data with timestamps and prices
     """
     try:
+        # Ensure days is within the allowed range
+        days = max(2, min(days, 90))
+        
         url = f"https://api.coingecko.com/api/v3/coins/bitcoin/market_chart"
         params = {
             'vs_currency': 'usd',
-            'days': days,
-            'interval': 'hourly'
+            'days': days
         }
         response = requests.get(url, params=params)
+        
+        # Check response status
+        if response.status_code != 200:
+            print(f"API Error: Received status code {response.status_code}")
+            print(f"Response content: {response.text}")
+            return None
+        
+        # Parse JSON response
         data = response.json()
+        
+        # Detailed error checking
+        if not data:
+            print("Error: Empty response received from API")
+            return None
+        
+        if 'prices' not in data:
+            print("Error: 'prices' key not found in API response")
+            print("Full API response:", data)
+            return None
         
         # Convert to DataFrame
         df = pd.DataFrame(data['prices'], columns=['timestamp', 'price'])
+        
+        # Validate DataFrame
+        if df.empty:
+            print("Error: No price data retrieved")
+            return None
+        
+        # Convert timestamp
         df['timestamp'] = pd.to_datetime(df['timestamp'], unit='ms')
+        
+        # Additional logging
+        print(f"Successfully retrieved {len(df)} historical price data points")
+        print(f"Price range: ${df['price'].min():,.2f} - ${df['price'].max():,.2f}")
+        
         return df
+    
+    except requests.RequestException as req_err:
+        print(f"Network error fetching historical data: {req_err}")
+        return None
+    except ValueError as val_err:
+        print(f"Value error processing historical data: {val_err}")
+        return None
     except Exception as e:
-        print(f"Error fetching historical data: {e}")
+        print(f"Unexpected error fetching historical data: {e}")
         return None
 
 def calculate_historical_volatility(prices, window='24H'):
@@ -429,3 +636,35 @@ def compare_volatility(simulated_paths, historical_prices=None):
         }
     
     return comparison
+
+def predict_24h_price(current_price=None):
+    """
+    Predict the price for the next 24 hours based on local historical data.
+    
+    Args:
+        current_price (float, optional): Current price to add to historical data
+    
+    Returns:
+        float: Predicted price for the next 24 hours
+    """
+    # If no current price is provided, use the initial price
+    if current_price is None:
+        current_price = price_tracker.initial_price
+    
+    # Ensure current_price is a valid float
+    try:
+        current_price = float(current_price)
+    except (ValueError, TypeError):
+        print(f"Invalid price provided. Using initial price: {price_tracker.initial_price}")
+        current_price = price_tracker.initial_price
+    
+    # Always add the price to historical tracking
+    price_tracker.add_price(current_price)
+    
+    # Predict price using local historical data
+    try:
+        predicted_price = price_tracker.predict_24h_price()
+        return predicted_price
+    except Exception as e:
+        print(f"Error in price prediction: {e}")
+        return price_tracker.initial_price

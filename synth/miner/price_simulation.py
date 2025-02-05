@@ -2,6 +2,8 @@ import numpy as np
 import requests
 from properscoring import crps_ensemble
 from scipy import stats
+import pandas as pd
+from datetime import datetime, timedelta
 
 def get_asset_price(asset="BTC"):
     """
@@ -142,31 +144,81 @@ def simulate_crypto_price_paths(
         }
     }
 
+def analyze_confidence_intervals(price_paths, confidence_levels=[0.99, 0.95, 0.90, 0.80]):
+    """
+    Analyze confidence intervals at multiple confidence levels.
+    
+    Args:
+        price_paths (np.ndarray): Simulated price paths
+        confidence_levels (list): List of confidence levels to analyze
+    
+    Returns:
+        dict: Detailed confidence interval analysis
+    """
+    mean_path = np.mean(price_paths, axis=0)
+    std_path = np.std(price_paths, axis=0)
+    
+    ci_analysis = {}
+    for level in confidence_levels:
+        z_score = stats.norm.ppf((1 + level) / 2)
+        upper = mean_path + z_score * std_path
+        lower = mean_path - z_score * std_path
+        
+        # Calculate width statistics
+        widths = upper - lower
+        
+        # Calculate relative width (as percentage of mean price)
+        relative_widths = widths / mean_path * 100
+        
+        ci_analysis[level] = {
+            'mean_width': np.mean(widths),
+            'max_width': np.max(widths),
+            'min_width': np.min(widths),
+            'width_std': np.std(widths),
+            'mean_relative_width': np.mean(relative_widths),
+            'max_relative_width': np.max(relative_widths),
+            'min_relative_width': np.min(relative_widths),
+            'upper_bound': upper,
+            'lower_bound': lower
+        }
+    
+    return ci_analysis
+
 def evaluate_simulation(price_paths, actual_prices=None, confidence_level=0.95):
     """
     Evaluate the quality of price path simulations using various metrics.
-    
-    Args:
-        price_paths (np.ndarray): Simulated price paths (n_simulations x n_timesteps)
-        actual_prices (np.ndarray, optional): Actual price trajectory for comparison
-        confidence_level (float): Confidence level for interval evaluation (default: 0.95)
-    
-    Returns:
-        dict: Dictionary containing various evaluation metrics
     """
     n_sims, n_steps = price_paths.shape
     
-    # 1. Statistical Properties
+    # Previous statistical properties calculation...
     final_prices = price_paths[:, -1]
     mean_path = np.mean(price_paths, axis=0)
     std_path = np.std(price_paths, axis=0)
     
-    # Calculate confidence intervals
-    z_score = stats.norm.ppf((1 + confidence_level) / 2)
-    upper_bound = mean_path + z_score * std_path
-    lower_bound = mean_path - z_score * std_path
+    # Enhanced confidence interval analysis
+    ci_detailed = analyze_confidence_intervals(price_paths)
     
-    # 2. Distribution Analysis
+    # Calculate time-based violation statistics
+    violations = {}
+    for level, ci_data in ci_detailed.items():
+        upper = ci_data['upper_bound']
+        lower = ci_data['lower_bound']
+        
+        # Count paths outside the bounds at each time step
+        above_upper = np.sum(price_paths > upper.reshape(1, -1), axis=0)
+        below_lower = np.sum(price_paths < lower.reshape(1, -1), axis=0)
+        
+        expected_violations = n_sims * (1 - level)
+        violations[level] = {
+            'mean_upper_violations': np.mean(above_upper),
+            'mean_lower_violations': np.mean(below_lower),
+            'max_upper_violations': np.max(above_upper),
+            'max_lower_violations': np.max(below_lower),
+            'expected_violations': expected_violations,
+            'violation_ratio': (np.mean(above_upper) + np.mean(below_lower)) / expected_violations
+        }
+    
+    # Previous evaluation metrics...
     final_price_stats = {
         'mean': np.mean(final_prices),
         'median': np.median(final_prices),
@@ -176,7 +228,6 @@ def evaluate_simulation(price_paths, actual_prices=None, confidence_level=0.95):
         'normality_test': stats.normaltest(final_prices)
     }
     
-    # 3. Path Properties
     path_properties = {
         'mean_volatility': np.mean(np.std(np.diff(price_paths, axis=1) / price_paths[:, :-1], axis=1)),
         'max_drawdown': np.mean([np.max((np.maximum.accumulate(path) - path) / np.maximum.accumulate(path)) 
@@ -184,38 +235,27 @@ def evaluate_simulation(price_paths, actual_prices=None, confidence_level=0.95):
         'path_diversity': np.mean(np.std(price_paths, axis=0) / mean_path)
     }
     
-    # 4. Confidence Interval Analysis
-    ci_properties = {
-        'ci_width_mean': np.mean(upper_bound - lower_bound),
-        'ci_width_std': np.std(upper_bound - lower_bound),
-        'ci_range_ratio': (np.max(upper_bound) - np.min(lower_bound)) / mean_path[0]
-    }
-    
-    # 5. Compare with actual prices if available
-    forecast_evaluation = {}
-    if actual_prices is not None:
-        # Ensure actual_prices length matches simulation length
-        actual_prices = actual_prices[:n_steps]
-        
-        # Calculate error metrics
-        forecast_evaluation = {
-            'mape': np.mean(np.abs((actual_prices - mean_path) / actual_prices)) * 100,
-            'rmse': np.sqrt(np.mean((actual_prices - mean_path) ** 2)),
-            'ci_coverage': np.mean((actual_prices >= lower_bound) & (actual_prices <= upper_bound)),
-            'crps': np.mean([crps_ensemble(actual_prices[i], price_paths[:, i]) 
-                           for i in range(len(actual_prices))])
-        }
-    
-    return {
+    eval_results = {
         'distribution_stats': final_price_stats,
         'path_properties': path_properties,
-        'confidence_intervals': ci_properties,
-        'forecast_evaluation': forecast_evaluation
+        'confidence_intervals': ci_detailed,
+        'violations': violations
     }
+    
+    # Add volatility comparison
+    try:
+        historical_data = get_historical_data()
+        if historical_data is not None:
+            volatility_comparison = compare_volatility(price_paths, historical_data['price'])
+            eval_results['volatility_comparison'] = volatility_comparison
+    except Exception as e:
+        print(f"Warning: Could not perform volatility comparison: {e}")
+    
+    return eval_results
 
 def print_evaluation_report(eval_results):
     """
-    Print a formatted report of the evaluation metrics.
+    Print a formatted report of the evaluation metrics with enhanced CI analysis.
     """
     print("\n=== Simulation Evaluation Report ===\n")
     
@@ -231,14 +271,131 @@ def print_evaluation_report(eval_results):
     print(f"   Average Max Drawdown: {eval_results['path_properties']['max_drawdown']:.3f}")
     print(f"   Path Diversity: {eval_results['path_properties']['path_diversity']:.3f}")
     
-    print("\n3. Confidence Interval Analysis:")
-    print(f"   Mean CI Width: ${eval_results['confidence_intervals']['ci_width_mean']:,.2f}")
-    print(f"   CI Width Std: ${eval_results['confidence_intervals']['ci_width_std']:,.2f}")
-    print(f"   CI Range Ratio: {eval_results['confidence_intervals']['ci_range_ratio']:.3f}")
+    print("\n3. Detailed Confidence Interval Analysis:")
+    for level, ci_data in eval_results['confidence_intervals'].items():
+        print(f"\n   {level*100}% Confidence Interval:")
+        print(f"      Mean Width: ${ci_data['mean_width']:,.2f}")
+        print(f"      Relative Width: {ci_data['mean_relative_width']:.1f}% of price")
+        print(f"      Width Range: ${ci_data['min_width']:,.2f} to ${ci_data['max_width']:,.2f}")
+        
+        violations = eval_results['violations'][level]
+        print(f"      Violations Analysis:")
+        print(f"         Upper Violations: {violations['mean_upper_violations']:.1f} paths (max: {violations['max_upper_violations']})")
+        print(f"         Lower Violations: {violations['mean_lower_violations']:.1f} paths (max: {violations['max_lower_violations']})")
+        print(f"         Expected Violations: {violations['expected_violations']:.1f} paths")
+        print(f"         Violation Ratio: {violations['violation_ratio']:.2f} (1.0 is ideal)")
     
-    if eval_results['forecast_evaluation']:
-        print("\n4. Forecast Accuracy (vs Actual Prices):")
-        print(f"   MAPE: {eval_results['forecast_evaluation']['mape']:.2f}%")
-        print(f"   RMSE: ${eval_results['forecast_evaluation']['rmse']:,.2f}")
-        print(f"   CI Coverage: {eval_results['forecast_evaluation']['ci_coverage']:.2%}")
-        print(f"   CRPS: {eval_results['forecast_evaluation']['crps']:.3f}")
+    # Add volatility comparison section if available
+    if 'volatility_comparison' in eval_results:
+        print("\n4. Volatility Comparison (Annualized):")
+        vc = eval_results['volatility_comparison']
+        
+        print("\n   Simulated Volatility:")
+        print(f"      Mean: {vc['simulated']['mean_volatility']:.3f}")
+        print(f"      Std Dev: {vc['simulated']['volatility_std']:.3f}")
+        print(f"      Range: {vc['simulated']['min_volatility']:.3f} to {vc['simulated']['max_volatility']:.3f}")
+        
+        if 'historical' in vc:
+            print("\n   Historical Volatility:")
+            print(f"      Mean: {vc['historical']['mean_volatility']:.3f}")
+            print(f"      Std Dev: {vc['historical']['volatility_std']:.3f}")
+            print(f"      Range: {vc['historical']['min_volatility']:.3f} to {vc['historical']['max_volatility']:.3f}")
+            
+            print("\n   Comparison Ratios (1.0 is ideal):")
+            print(f"      Volatility Ratio: {vc['analysis']['volatility_ratio']:.2f}")
+            print(f"      Std Dev Ratio: {vc['analysis']['std_ratio']:.2f}")
+            print(f"      Range Ratio: {vc['analysis']['range_ratio']:.2f}")
+
+def get_historical_data(symbol='BTC', days=30):
+    """
+    Fetch historical price data from CoinGecko API.
+    
+    Args:
+        symbol (str): Cryptocurrency symbol (default: 'BTC')
+        days (int): Number of days of historical data
+    
+    Returns:
+        pd.DataFrame: Historical price data with timestamps and prices
+    """
+    try:
+        url = f"https://api.coingecko.com/api/v3/coins/bitcoin/market_chart"
+        params = {
+            'vs_currency': 'usd',
+            'days': days,
+            'interval': 'hourly'
+        }
+        response = requests.get(url, params=params)
+        data = response.json()
+        
+        # Convert to DataFrame
+        df = pd.DataFrame(data['prices'], columns=['timestamp', 'price'])
+        df['timestamp'] = pd.to_datetime(df['timestamp'], unit='ms')
+        return df
+    except Exception as e:
+        print(f"Error fetching historical data: {e}")
+        return None
+
+def calculate_historical_volatility(prices, window='24H'):
+    """
+    Calculate historical volatility from price data.
+    
+    Args:
+        prices (pd.Series): Historical price data
+        window (str): Rolling window size for volatility calculation
+    
+    Returns:
+        dict: Historical volatility metrics
+    """
+    # Calculate returns
+    returns = np.log(prices / prices.shift(1)).dropna()
+    
+    # Calculate rolling volatility
+    rolling_vol = returns.rolling(window=window).std() * np.sqrt(365 * 24)  # Annualized
+    
+    return {
+        'mean_volatility': rolling_vol.mean(),
+        'max_volatility': rolling_vol.max(),
+        'min_volatility': rolling_vol.min(),
+        'current_volatility': rolling_vol.iloc[-1],
+        'volatility_std': rolling_vol.std(),
+        'rolling_volatility': rolling_vol
+    }
+
+def compare_volatility(simulated_paths, historical_prices=None):
+    """
+    Compare simulated volatility with historical volatility.
+    
+    Args:
+        simulated_paths (np.ndarray): Simulated price paths
+        historical_prices (pd.Series, optional): Historical price data
+    
+    Returns:
+        dict: Volatility comparison metrics
+    """
+    # Calculate simulated volatility
+    sim_returns = np.diff(np.log(simulated_paths), axis=1)
+    sim_vol = np.std(sim_returns, axis=1) * np.sqrt(365 * 24)  # Annualized
+    
+    sim_metrics = {
+        'mean_volatility': np.mean(sim_vol),
+        'volatility_std': np.std(sim_vol),
+        'max_volatility': np.max(sim_vol),
+        'min_volatility': np.min(sim_vol)
+    }
+    
+    comparison = {'simulated': sim_metrics}
+    
+    # If historical data is provided, compare with it
+    if historical_prices is not None:
+        hist_vol = calculate_historical_volatility(historical_prices)
+        comparison['historical'] = hist_vol
+        
+        # Calculate comparison metrics
+        comparison['analysis'] = {
+            'volatility_ratio': sim_metrics['mean_volatility'] / hist_vol['mean_volatility'],
+            'std_ratio': sim_metrics['volatility_std'] / hist_vol['volatility_std'],
+            'range_ratio': (sim_metrics['max_volatility'] - sim_metrics['min_volatility']) / 
+                          (hist_vol['max_volatility'] - hist_vol['min_volatility'])
+        }
+    
+    return comparison

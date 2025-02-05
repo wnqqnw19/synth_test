@@ -2,7 +2,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import mplcursors
 from datetime import datetime, timedelta
-from synth.miner.price_simulation import simulate_crypto_price_paths, get_asset_price
+from synth.miner.price_simulation import simulate_crypto_price_paths, get_asset_price, evaluate_simulation, print_evaluation_report
 
 def format_time(hours):
     """Convert hours to formatted date/time string"""
@@ -149,6 +149,10 @@ def plot_price_analysis(results, current_price, time_increment, time_length):
     Kurtosis: {stats['kurtosis']:.3f}"""
     
     plt.figtext(0.02, 0.02, stats_text, fontsize=10, bbox=dict(facecolor='white', alpha=0.8))
+    
+    # After creating the plots, add evaluation
+    eval_results = evaluate_simulation(price_paths)
+    print_evaluation_report(eval_results)
     
     plt.tight_layout()
     return fig

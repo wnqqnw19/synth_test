@@ -141,3 +141,104 @@ def simulate_crypto_price_paths(
             'long_term': long_ma
         }
     }
+
+def evaluate_simulation(price_paths, actual_prices=None, confidence_level=0.95):
+    """
+    Evaluate the quality of price path simulations using various metrics.
+    
+    Args:
+        price_paths (np.ndarray): Simulated price paths (n_simulations x n_timesteps)
+        actual_prices (np.ndarray, optional): Actual price trajectory for comparison
+        confidence_level (float): Confidence level for interval evaluation (default: 0.95)
+    
+    Returns:
+        dict: Dictionary containing various evaluation metrics
+    """
+    n_sims, n_steps = price_paths.shape
+    
+    # 1. Statistical Properties
+    final_prices = price_paths[:, -1]
+    mean_path = np.mean(price_paths, axis=0)
+    std_path = np.std(price_paths, axis=0)
+    
+    # Calculate confidence intervals
+    z_score = stats.norm.ppf((1 + confidence_level) / 2)
+    upper_bound = mean_path + z_score * std_path
+    lower_bound = mean_path - z_score * std_path
+    
+    # 2. Distribution Analysis
+    final_price_stats = {
+        'mean': np.mean(final_prices),
+        'median': np.median(final_prices),
+        'std': np.std(final_prices),
+        'skewness': stats.skew(final_prices),
+        'kurtosis': stats.kurtosis(final_prices),
+        'normality_test': stats.normaltest(final_prices)
+    }
+    
+    # 3. Path Properties
+    path_properties = {
+        'mean_volatility': np.mean(np.std(np.diff(price_paths, axis=1) / price_paths[:, :-1], axis=1)),
+        'max_drawdown': np.mean([np.max((np.maximum.accumulate(path) - path) / np.maximum.accumulate(path)) 
+                                for path in price_paths]),
+        'path_diversity': np.mean(np.std(price_paths, axis=0) / mean_path)
+    }
+    
+    # 4. Confidence Interval Analysis
+    ci_properties = {
+        'ci_width_mean': np.mean(upper_bound - lower_bound),
+        'ci_width_std': np.std(upper_bound - lower_bound),
+        'ci_range_ratio': (np.max(upper_bound) - np.min(lower_bound)) / mean_path[0]
+    }
+    
+    # 5. Compare with actual prices if available
+    forecast_evaluation = {}
+    if actual_prices is not None:
+        # Ensure actual_prices length matches simulation length
+        actual_prices = actual_prices[:n_steps]
+        
+        # Calculate error metrics
+        forecast_evaluation = {
+            'mape': np.mean(np.abs((actual_prices - mean_path) / actual_prices)) * 100,
+            'rmse': np.sqrt(np.mean((actual_prices - mean_path) ** 2)),
+            'ci_coverage': np.mean((actual_prices >= lower_bound) & (actual_prices <= upper_bound)),
+            'crps': np.mean([crps_ensemble(actual_prices[i], price_paths[:, i]) 
+                           for i in range(len(actual_prices))])
+        }
+    
+    return {
+        'distribution_stats': final_price_stats,
+        'path_properties': path_properties,
+        'confidence_intervals': ci_properties,
+        'forecast_evaluation': forecast_evaluation
+    }
+
+def print_evaluation_report(eval_results):
+    """
+    Print a formatted report of the evaluation metrics.
+    """
+    print("\n=== Simulation Evaluation Report ===\n")
+    
+    print("1. Final Price Distribution Statistics:")
+    print(f"   Mean: ${eval_results['distribution_stats']['mean']:,.2f}")
+    print(f"   Median: ${eval_results['distribution_stats']['median']:,.2f}")
+    print(f"   Standard Deviation: ${eval_results['distribution_stats']['std']:,.2f}")
+    print(f"   Skewness: {eval_results['distribution_stats']['skewness']:.3f}")
+    print(f"   Kurtosis: {eval_results['distribution_stats']['kurtosis']:.3f}")
+    
+    print("\n2. Path Properties:")
+    print(f"   Mean Volatility: {eval_results['path_properties']['mean_volatility']:.3f}")
+    print(f"   Average Max Drawdown: {eval_results['path_properties']['max_drawdown']:.3f}")
+    print(f"   Path Diversity: {eval_results['path_properties']['path_diversity']:.3f}")
+    
+    print("\n3. Confidence Interval Analysis:")
+    print(f"   Mean CI Width: ${eval_results['confidence_intervals']['ci_width_mean']:,.2f}")
+    print(f"   CI Width Std: ${eval_results['confidence_intervals']['ci_width_std']:,.2f}")
+    print(f"   CI Range Ratio: {eval_results['confidence_intervals']['ci_range_ratio']:.3f}")
+    
+    if eval_results['forecast_evaluation']:
+        print("\n4. Forecast Accuracy (vs Actual Prices):")
+        print(f"   MAPE: {eval_results['forecast_evaluation']['mape']:.2f}%")
+        print(f"   RMSE: ${eval_results['forecast_evaluation']['rmse']:,.2f}")
+        print(f"   CI Coverage: {eval_results['forecast_evaluation']['ci_coverage']:.2%}")
+        print(f"   CRPS: {eval_results['forecast_evaluation']['crps']:.3f}")

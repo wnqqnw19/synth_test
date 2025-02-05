@@ -85,7 +85,7 @@ def calculate_price_statistics(price_paths):
         'kurtosis': stats.kurtosis(final_prices)
     }
 
-def simulate_single_price_path(current_price, time_increment, time_length, sigma):
+def simulate_single_price_path(current_price, time_increment, time_length, sigma, drift_rate=-0.0001):
     """
     Simulate a single crypto asset price path using Geometric Brownian Motion (GBM).
     Args:
@@ -93,6 +93,7 @@ def simulate_single_price_path(current_price, time_increment, time_length, sigma
         time_increment (int): Time step size in seconds.
         time_length (int): Total simulation duration in seconds.
         sigma (float): Volatility parameter.
+        drift_rate (float): Drift rate to introduce a very slight downward trend. Default is -0.0001 (-0.01% per time step).
     Returns:
         float: Predicted price after time_length seconds.
     """
@@ -100,7 +101,10 @@ def simulate_single_price_path(current_price, time_increment, time_length, sigma
     dt = time_increment / one_hour
     num_steps = int(time_length / time_increment)
     std_dev = sigma * np.sqrt(dt)
-    price_change_pcts = np.random.normal(0, std_dev, size=num_steps)
+    
+    # Generate random price changes with a very subtle downward drift
+    price_change_pcts = np.random.normal(drift_rate, std_dev, size=num_steps)
+    
     cumulative_returns = np.cumprod(1 + price_change_pcts)
     cumulative_returns = np.insert(cumulative_returns, 0, 1.0)
     price_path = current_price * cumulative_returns
